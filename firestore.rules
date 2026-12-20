@@ -1,0 +1,69 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Only the SerpSignal account can read the dashboard data
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == "serpsignal.fyi@gmail.com"
+        && request.auth.token.email_verified == true;
+    }
+
+    // One record per signed-in user: which apps they use and when. No email, no pages.
+    match /users/{uid} {
+      allow read: if isAdmin();
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['apps', 'firstSeen', 'lastSeen', 'version']);
+      allow delete: if false;
+    }
+
+    // Daily feature counts, one record per user per day. Users can only write their own.
+    match /usage/{docId} {
+      allow read: if isAdmin();
+      allow create, update: if request.auth != null
+        && docId.matches(request.auth.uid + '_.*')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'app', 'date', 'counts', 'updated']);
+      allow delete: if false;
+    }
+
+    // Numbers you type in yourself, like weekly store installs
+    match /admin/{doc} {
+      allow read, write: if isAdmin();
+    }
+
+    // ---------- Page Watcher ----------
+    function signedIn() { return request.auth != null; }
+    function owns(data) { return signedIn() && data.uid == request.auth.uid; }
+
+    // Pages a user watches. Users add, rename, pause or delete their own.
+    // Snapshot fields are written only by the checker (admin access).
+    match /pw_watches/{id} {
+      allow read: if owns(resource.data) || isAdmin();
+      allow create: if owns(request.resource.data)
+        && request.resource.data.keys().hasOnly(['uid', 'url', 'label', 'active', 'createdAt'])
+        && request.resource.data.url is string
+        && request.resource.data.url.matches('^https?://.+')
+        && request.resource.data.url.size() < 2000;
+      allow update: if owns(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['label', 'active']);
+      allow delete: if owns(resource.data);
+    }
+
+    // Detected changes. Written only by the checker; users read and clear their own.
+    match /pw_changes/{id} {
+      allow read: if owns(resource.data) || isAdmin();
+      allow delete: if owns(resource.data);
+      allow create, update: if false;
+    }
+
+    // Email digest settings, one record per user.
+    match /pw_users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email', 'emailAlerts', 'createdAt'])
+        && request.resource.data.email == request.auth.token.email;
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+  }
+}
