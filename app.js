@@ -1,6 +1,6 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
-import { changeHtml } from "./changes.js?v=4";
+import { changeHtml } from "./changes.js?v=5";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
 const FRESH_MS = 10 * 60 * 1000;      // a just-added or just-requested page shows "checking…" for up to 10 minutes
@@ -34,12 +34,6 @@ const TRACKED = ["Title", "Meta description", "H1 / H2", "Buttons", "Prices", "S
 const requested = {};                 // watchId -> time "Check now" was pressed (this browser only)
 let openMenu = null;                  // which ⋯ menu is open
 
-// ---------- routing: #dashboard, #pages, #page/<id>, #changes, #alerts, #plan ----------
-const route = () => {
-  const [view, id] = (location.hash.replace(/^#\/?/, "") || "dashboard").split("/");
-  return { view: ["dashboard", "pages", "page", "changes", "alerts", "plan"].includes(view) ? view : "dashboard", id };
-};
-
 // ---------- signed out ----------
 function signInScreen(onSignIn, error) {
   $app.className = "out";
@@ -67,7 +61,7 @@ function statusOf(w) {
   const fresh = !w.lastChecked && Date.now() - (ms(w.createdAt) || Date.now()) < FRESH_MS;
   if (asked || fresh) return { cls: "ck pulse", text: "checking…", busy: true };
   if (!w.lastChecked) return { cls: "ck", text: "queued", busy: false };
-  if (w.lastStatus === "ok") return { cls: "ok", text: "ok", busy: false };
+  if (w.lastStatus === "ok") return { cls: "ok", text: "✓ checked", busy: false };
   return { cls: "bad", text: w.lastStatus === "blocked" ? "blocked" : "error", busy: false };
 }
 const canCheck = (w) => {
@@ -75,131 +69,104 @@ const canCheck = (w) => {
   return !s.busy && Date.now() - Math.max(ms(w.lastChecked), requested[w.id] || 0) >= CHECK_GAP_MS;
 };
 
-function pageTable(watches, { compact } = {}) {
-  if (!watches.length) return `<p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p>`;
-  return `<table class="pages"><thead><tr><th>Page</th><th>Status</th><th class="hide-s">Last check</th><th class="hide-s">Changes</th><th></th></tr></thead><tbody>
-    ${watches.map((w) => {
-      const s = statusOf(w), ok = canCheck(w);
-      return `<tr>
-        <td><a class="pn" href="#page/${esc(w.id)}">${esc(w.label || host(w.url))}</a><div class="pu">${esc(shortUrl(w.url))}</div>
-          ${!compact && w.snapshot?.title ? `<div class="pu">Title: ${esc(w.snapshot.title)}</div>` : ""}
-          ${w.lastError ? `<div class="pu err-t">${esc(w.lastError)}</div>` : ""}</td>
-        <td><span class="pill ${s.cls}">${s.text}</span></td>
-        <td class="muted hide-s">${esc(ago(ms(w.lastChecked)))}</td>
-        <td class="muted hide-s">${w.changeCount || 0}</td>
-        <td><div class="acts">
-          <button class="btn l" data-check="${esc(w.id)}" ${ok ? "" : "disabled"} title="${ok ? "Check this page now" : "You can check again a few minutes after the last check"}">↻ Check now</button>
-          <div class="menu-wrap"><button class="dots" data-menu="${esc(w.id)}" aria-label="More">⋯</button>
-            ${openMenu === w.id ? `<div class="menu"><a href="#page/${esc(w.id)}">View history</a><a href="${esc(w.url)}" target="_blank" rel="noopener">Open page ↗</a><button class="danger" data-del="${esc(w.id)}">Remove</button></div>` : ""}</div>
-        </div></td></tr>`;
-    }).join("")}</tbody></table>`;
-}
+const withUtm = (u) => {
+  try {
+    const x = new URL(u);
+    x.searchParams.set("utm_source", "serpsignal");
+    x.searchParams.set("utm_medium", "page_watcher");
+    x.searchParams.set("utm_campaign", "open_page");
+    return x.toString();
+  } catch { return u; }
+};
+const expanded = new Set();           // which page cards are opened up
+
 const chips = () => `<div class="chips"><span class="lbl">We track:</span>${TRACKED.map((t) => `<span>${t}</span>`).join("")}</div>`;
-function changeList(changes, empty) {
-  if (!changes.length) return `<p class="empty">${empty}</p>`;
-  return changes.map((c) => `<div class="change">
-    <div class="head"><span>${esc(c.label || host(c.url))}</span><span>${day(ms(c.detectedAt))}</span></div>
-    <div class="field">${esc(c.fieldLabel || fieldName(c.field))}</div>${changeHtml(c)}</div>`).join("");
+const oneChange = (c, { showPage } = {}) => `<div class="change">
+    <div class="head"><span>${showPage ? esc(c.label || host(c.url)) : ""}</span><span>${day(ms(c.detectedAt))}</span></div>
+    <div class="field">${esc(c.fieldLabel || fieldName(c.field))}</div>${changeHtml(c)}</div>`;
+const snapshotHtml = (snap = {}) => `<div class="snapbox"><div class="snaptitle">What we saw on the last check</div>
+  <dl class="snapshot">
+    <dt>Title</dt><dd>${esc(snap.title) || "<i>none</i>"}</dd>
+    <dt>Meta description</dt><dd>${esc(snap.description) || "<i>none</i>"}</dd>
+    <dt>H1</dt><dd>${esc((snap.h1 || []).join(" · ")) || "<i>none</i>"}</dd>
+    <dt>Buttons</dt><dd>${esc((snap.ctas || []).join(" · ")) || "<i>none</i>"}</dd>
+    <dt>Prices</dt><dd>${esc((snap.pricing || []).join(" · ")) || "<i>none found</i>"}</dd>
+    <dt>Schema</dt><dd>${esc((snap.schema || []).join(", ")) || "<i>none</i>"}</dd>
+  </dl></div>`;
+
+function pageCard(w, changes) {
+  const s = statusOf(w), ok = canCheck(w), mine = changes.filter((c) => c.watchId === w.id);
+  const open = expanded.has(w.id), n = mine.length;
+  const latest = mine[0];
+  let body;
+  if (open) {
+    body = `${n ? `<div class="hist"><div class="snaptitle">All changes (${n})</div>${mine.map((c) => oneChange(c)).join("")}</div>` : ""}
+      ${w.snapshot ? snapshotHtml(w.snapshot) : ""}
+      <button class="more" data-toggle="${esc(w.id)}">Hide ▴</button>`;
+  } else if (latest) {
+    body = `<div class="latest"><span class="lt">Latest change</span>${oneChange(latest)}</div>
+      <button class="more" data-toggle="${esc(w.id)}">${n > 1 ? `See all ${n} changes` : "See what we saw on the page"} ▾</button>`;
+  } else {
+    body = `<p class="nochange">${w.lastChecked ? "No changes yet. We'll show them here and email you when something changes." : "First check is running. This takes about a minute."}</p>
+      ${w.snapshot ? `<button class="more" data-toggle="${esc(w.id)}">See what we saw on the page ▾</button>` : ""}`;
+  }
+  return `<article class="pcard">
+    <div class="ptop">
+      <div class="pinfo"><div class="pn">${esc(w.label || host(w.url))} <span class="pill ${s.cls}">${s.text}</span></div>
+        <div class="pu">${esc(shortUrl(w.url))}</div>
+        <div class="pmeta">Last check: ${esc(ago(ms(w.lastChecked)))} · ${n} change${n === 1 ? "" : "s"} found</div>
+        ${w.lastError ? `<div class="pu err-t">${esc(w.lastError)}</div>` : ""}</div>
+      <div class="acts">
+        <button class="btn l" data-check="${esc(w.id)}" ${ok ? "" : "disabled"} title="${ok ? "Check this page now" : "You can check again a few minutes after the last check"}">↻ Check now</button>
+        <div class="menu-wrap"><button class="dots" data-menu="${esc(w.id)}" aria-label="More">⋯</button>
+          ${openMenu === w.id ? `<div class="menu"><a href="${esc(withUtm(w.url))}" target="_blank" rel="noopener" data-open>Open page ↗</a><button class="danger" data-del="${esc(w.id)}">Remove</button></div>` : ""}</div>
+      </div>
+    </div>
+    <div class="pbody">${body}</div>
+  </article>`;
 }
 
 function shell(state, act) {
   const { user, watches, changes, settings } = state;
-  const r = route();
-  const nav = (v, icon, label, count) => `<a href="#${v}" class="${r.view === v || (v === "pages" && r.view === "page") ? "on" : ""}"><span class="ic">${icon}</span>${label}${count != null ? `<span class="c">${count}</span>` : ""}</a>`;
+  const onPlan = location.hash.replace(/^#\/?/, "") === "plan";
   const full = watches.length >= MAX;
-  const week = changes.filter((c) => Date.now() - ms(c.detectedAt) < 7 * DAY_MS).length;
-  const checked = watches.map((w) => ms(w.lastChecked)).filter(Boolean);
-  const lastCheck = checked.length ? Math.max(...checked) : 0;
-  const nextCheck = checked.length ? Math.min(...checked) + DAY_MS : 0;
+  const alertsOn = settings.emailAlerts !== false;
 
-  const addForm = `<form class="add" id="add">
-      <input type="url" id="url" placeholder="https://competitor.com/pricing" required ${full ? "disabled" : ""} aria-label="Page address">
-      <button class="btn" ${full ? "disabled" : ""}>+ Watch page</button></form>
-    <p class="err" id="adderr" hidden></p>${full ? `<p class="hint">You've used all ${MAX} free pages. Remove one to add another.</p>` : ""}`;
+  const top = `<header class="bar">
+    <a class="logo" href="#"><img src="${LOGO}" alt="" width="30" height="30">SerpSignal <span class="tag">Page Watcher · beta</span></a>
+    <div class="right">
+      <a class="plink ${onPlan ? "on" : ""}" href="#plan">★ Plan & pricing</a>
+      <label class="tog" title="One email a day, only on days with changes"><input type="checkbox" id="alerts" ${alertsOn ? "checked" : ""}><span class="sw"></span>Email alerts</label>
+      <span class="who">${esc(user.email)}</span>
+      <button class="link" id="signout">Sign out</button>
+    </div></header>`;
 
-  let body = "";
-  if (r.view === "dashboard") {
-    body = `<div class="pagehead"><div><h1>Dashboard</h1><p class="sub">Your competitors' pages, checked every day.</p></div><div>${addForm}</div></div>
-      <div class="stats">
-        <div class="stat"><div class="k">Pages watched</div><div class="v">${watches.length} <small>/ ${MAX}</small></div></div>
-        <div class="stat"><div class="k">Changes this week</div><div class="v">${week}</div></div>
-        <div class="stat"><div class="k">Last check</div><div class="v sm">${lastCheck ? ago(lastCheck) : "not yet"}</div></div>
-        <div class="stat"><div class="k">Next daily check</div><div class="v sm">${nextCheck ? until(nextCheck) : "after you add a page"}</div></div>
-      </div>
-      <div class="grid2">
-        <div class="card"><h2>Pages you watch <a href="#pages">View all</a></h2>${pageTable(watches, { compact: true })}${chips()}</div>
-        <div class="card feed"><h2>Latest changes <a href="#changes">View all</a></h2>${changeList(changes.slice(0, 5), watches.length ? "No changes yet. Most pages change every few days or weeks, so this fills up over time. We'll email you when something changes." : "Add a page to start seeing changes here.")}</div>
-      </div>`;
-  } else if (r.view === "pages") {
-    body = `<div class="pagehead"><div><h1>Pages</h1><p class="sub">${watches.length} of ${MAX} free pages used. Each page is checked once a day.</p></div><div>${addForm}</div></div>
-      <div class="card">${pageTable(watches)}${chips()}</div>`;
-  } else if (r.view === "page") {
-    const w = watches.find((x) => x.id === r.id);
-    if (!w) body = `<div class="card"><p class="empty">That page isn't in your list any more. <a href="#pages">Back to pages</a></p></div>`;
-    else {
-      const s = statusOf(w), ok = canCheck(w), mine = changes.filter((c) => c.watchId === w.id);
-      const snap = w.snapshot || {};
-      body = `<p class="crumb"><a href="#pages">← Pages</a></p>
-        <div class="pagehead"><div><h1>${esc(w.label || host(w.url))} <span class="pill ${s.cls}">${s.text}</span></h1><p class="sub"><a href="${esc(w.url)}" target="_blank" rel="noopener">${esc(w.url)} ↗</a></p></div>
-          <div class="acts"><button class="btn l" data-check="${esc(w.id)}" ${ok ? "" : "disabled"}>↻ Check now</button><button class="btn l danger" data-del="${esc(w.id)}">Remove</button></div></div>
-        <div class="stats three">
-          <div class="stat"><div class="k">Last check</div><div class="v sm">${esc(ago(ms(w.lastChecked)))}</div></div>
-          <div class="stat"><div class="k">Next daily check</div><div class="v sm">${w.lastChecked ? until(ms(w.lastChecked) + DAY_MS) : "soon"}</div></div>
-          <div class="stat"><div class="k">Changes found</div><div class="v">${w.changeCount || 0}</div></div>
-        </div>
-        ${w.lastError ? `<div class="card"><p class="err">${esc(w.lastError)}</p></div>` : ""}
-        <div class="grid2">
-          <div class="card feed"><h2>Change history</h2>${changeList(mine, "No changes found on this page yet.")}</div>
-          <div class="card"><h2>What we saw last time</h2>
-            <dl class="snapshot">
-              <dt>Title</dt><dd>${esc(snap.title) || "<i>none</i>"}</dd>
-              <dt>Meta description</dt><dd>${esc(snap.description) || "<i>none</i>"}</dd>
-              <dt>H1</dt><dd>${esc((snap.h1 || []).join(" · ")) || "<i>none</i>"}</dd>
-              <dt>Buttons</dt><dd>${esc((snap.ctas || []).join(" · ")) || "<i>none</i>"}</dd>
-              <dt>Prices</dt><dd>${esc((snap.pricing || []).join(" · ")) || "<i>none found</i>"}</dd>
-              <dt>Schema</dt><dd>${esc((snap.schema || []).join(", ")) || "<i>none</i>"}</dd>
-            </dl></div>
-        </div>`;
-    }
-  } else if (r.view === "changes") {
-    const f = state.filter || { page: "", field: "" };
-    const list = changes.filter((c) => (!f.page || c.watchId === f.page) && (!f.field || c.field === f.field));
-    const fields = [...new Set(changes.map((c) => c.field))];
-    body = `<div class="pagehead"><div><h1>Changes</h1><p class="sub">Every change we found, newest first. Only the changed parts are shown.</p></div></div>
-      <div class="card feed">
-        <div class="filters">
-          <select id="f-page" aria-label="Filter by page"><option value="">All pages</option>${watches.map((w) => `<option value="${esc(w.id)}" ${f.page === w.id ? "selected" : ""}>${esc(w.label || host(w.url))}</option>`).join("")}</select>
-          <select id="f-field" aria-label="Filter by type"><option value="">All types</option>${fields.map((x) => `<option value="${esc(x)}" ${f.field === x ? "selected" : ""}>${esc(fieldName(x))}</option>`).join("")}</select>
-          <span class="muted">${list.length} change${list.length === 1 ? "" : "s"}</span>
-        </div>
-        ${changeList(list, "No changes match these filters.")}</div>`;
-  } else if (r.view === "alerts") {
-    body = `<div class="pagehead"><div><h1>Alerts</h1><p class="sub">How we tell you about changes.</p></div></div>
-      <div class="card"><h2>Email</h2>
-        <label class="switch"><input type="checkbox" id="alerts" ${settings.emailAlerts !== false ? "checked" : ""}> Send me one email a day when something changes</label>
-        <p class="hint">Sent to ${esc(user.email)} around 9 AM (India time), only on days with changes.</p></div>
-      <div class="card soon"><h2>Slack and webhooks <span class="pill ck">coming soon</span></h2><p class="hint">Get changes in a Slack channel or send them to your own tools.</p></div>`;
-  } else if (r.view === "plan") {
-    body = `<div class="pagehead"><div><h1>Plan</h1><p class="sub">You're on the free plan while Page Watcher is in beta.</p></div></div>
+  let body;
+  if (onPlan) {
+    body = `<p class="crumb"><a href="#">← Back to my pages</a></p>
+      <div class="pagehead"><div><h1>Plan & pricing</h1><p class="sub">You're on the free plan while Page Watcher is in beta.</p></div></div>
       <div class="grid2">
         <div class="card"><h2>Free</h2><p class="price">$0</p><ul class="ticks"><li>${MAX} pages, checked once a day</li><li>Only-what-changed view and daily email</li><li>${watches.length} of ${MAX} pages used</li></ul></div>
         <div class="card feature"><h2>Pro <span class="pill ck">founding offer</span></h2><p class="price">$9<small>/mo</small> <s>$19</s></p>
           <ul class="ticks"><li>25 pages, checked every 6 hours</li><li>Screenshots of the change, Slack and webhooks</li><li>Country checks and AI "why it matters"</li><li>Price locked for life, first 50 people only</li></ul>
           <a class="btn" href="mailto:hello@serpsignal.fyi?subject=Founding%20spot%20for%20Pro&body=Hi%2C%20please%20save%20me%20a%20founding%20spot.">Reserve my spot</a></div>
       </div>`;
+  } else {
+    const ids = new Set(watches.map((w) => w.id));
+    const recent = changes.filter((c) => ids.has(c.watchId)).slice(0, 8);
+    body = `<div class="pagehead"><div><h1>My pages</h1><p class="sub">${watches.length} of ${MAX} free pages used · each page is checked once a day</p></div>
+        <div><form class="add" id="add">
+          <input type="url" id="url" placeholder="https://competitor.com/pricing" required ${full ? "disabled" : ""} aria-label="Page address">
+          <button class="btn" ${full ? "disabled" : ""}>+ Watch page</button></form>
+        <p class="err" id="adderr" hidden></p>${full ? `<p class="hint">You've used all ${MAX} free pages. Remove one to add another.</p>` : ""}</div></div>
+      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan">See the offer →</a></div>
+      ${watches.length ? watches.map((w) => pageCard(w, changes)).join("") : `<div class="card"><p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p></div>`}
+      ${chips()}
+      ${new Set(recent.map((c) => c.watchId)).size > 1 ? `<div class="card feed recent"><h2>Recent changes on all pages</h2>${recent.map((c) => oneChange(c, { showPage: true })).join("")}</div>` : ""}`;
   }
 
   $app.className = "in";
-  $app.innerHTML = `<div class="wrap">
-    <aside>
-      <a class="logo" href="#dashboard"><img src="${LOGO}" alt="" width="30" height="30">SerpSignal <span class="tag">beta</span></a>
-      <nav>${nav("dashboard", "◧", "Dashboard")}${nav("pages", "◎", "Pages", watches.length)}${nav("changes", "↺", "Changes", changes.length)}${nav("alerts", "✉", "Alerts")}${nav("plan", "★", "Plan")}</nav>
-      <div class="plan"><b>Free plan</b><br>${watches.length} of ${MAX} pages used<div class="bar"><i style="width:${Math.min(100, (watches.length / MAX) * 100)}%"></i></div>
-        Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only.<a class="btn" href="#plan">See the offer</a></div>
-      <div class="me"><span>${esc(user.email)}</span><button class="link" id="signout">Sign out</button></div>
-    </aside>
-    <main>${body}<footer class="foot"><a href="https://serpsignal.fyi/privacy.html">Privacy</a> · <a href="https://serpsignal.fyi/terms.html">Terms</a> · <a href="mailto:hello@serpsignal.fyi">Contact</a></footer></main>
-  </div>`;
+  $app.innerHTML = `${top}<main>${body}<footer class="foot"><a href="https://serpsignal.fyi/privacy.html">Privacy</a> · <a href="https://serpsignal.fyi/terms.html">Terms</a> · <a href="mailto:hello@serpsignal.fyi">Contact</a></footer></main>`;
 
   // ---- wiring ----
   document.getElementById("signout").onclick = act.signOut;
@@ -218,19 +185,21 @@ function shell(state, act) {
     track("pw_check_now");
     try { await act.checkNow(b.dataset.check); } catch { /* the daily check still runs */ }
   }));
+  document.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => {
+    const id = b.dataset.toggle;
+    expanded.has(id) ? expanded.delete(id) : expanded.add(id);
+    if (expanded.has(id)) track("pw_view_history");
+    act.rerender();
+  }));
   document.querySelectorAll("[data-menu]").forEach((b) => (b.onclick = (e) => {
     e.stopPropagation(); openMenu = openMenu === b.dataset.menu ? null : b.dataset.menu; act.rerender();
   }));
+  document.querySelectorAll("[data-open]").forEach((a) => (a.onclick = () => { track("pw_open_page"); openMenu = null; }));
   document.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
     openMenu = null;
-    if (confirm("Stop watching this page? Its past changes stay in your Changes list.")) {
-      act.remove(b.dataset.del);
-      if (route().view === "page") location.hash = "#pages";
-    } else act.rerender();
+    if (confirm("Stop watching this page? It will be removed from your list.")) act.remove(b.dataset.del);
+    else act.rerender();
   }));
-  const fp = document.getElementById("f-page"), ff = document.getElementById("f-field");
-  if (fp) fp.onchange = () => { state.filter = { ...(state.filter || {}), page: fp.value }; act.rerender(); };
-  if (ff) ff.onchange = () => { state.filter = { ...(state.filter || {}), field: ff.value }; act.rerender(); };
   const al = document.getElementById("alerts");
   if (al) al.onchange = (e) => act.setAlerts(e.target.checked);
 }
