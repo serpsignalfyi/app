@@ -1,6 +1,6 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
-import { changeHtml } from "./changes.js?v=5";
+import { changeHtml } from "./changes.js?v=6";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
 const FRESH_MS = 10 * 60 * 1000;      // a just-added or just-requested page shows "checking…" for up to 10 minutes
@@ -128,32 +128,44 @@ function pageCard(w, changes) {
 
 function shell(state, act) {
   const { user, watches, changes, settings } = state;
-  const onPlan = location.hash.replace(/^#\/?/, "") === "plan";
+  const view = { plan: "plan", changes: "changes" }[location.hash.replace(/^#\/?/, "")] || "pages";
+  const onPlan = view === "plan";
   const full = watches.length >= MAX;
   const alertsOn = settings.emailAlerts !== false;
+  const ids = new Set(watches.map((w) => w.id));
+  const live = changes.filter((c) => ids.has(c.watchId));
+  const nav = (v, href, icon, label, count) => `<a href="${href}" class="${view === v ? "on" : ""}"><span class="ic">${icon}</span>${label}${count != null ? `<span class="c">${count}</span>` : ""}</a>`;
 
-  const top = `<header class="bar">
-    <a class="logo" href="#"><img src="${LOGO}" alt="" width="30" height="30">SerpSignal <span class="tag">Page Watcher · beta</span></a>
-    <div class="right">
-      <a class="plink ${onPlan ? "on" : ""}" href="#plan">★ Plan & pricing</a>
+  const side = `<aside>
+    <a class="logo" href="#"><img src="${LOGO}" alt="" width="28" height="28">SerpSignal <span class="tag">beta</span></a>
+    <nav>${nav("pages", "#", "◎", "My pages", watches.length)}${nav("changes", "#changes", "↺", "Changes", live.length)}</nav>
+    <div class="sbot">
+      <nav>${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
       <label class="tog" title="One email a day, only on days with changes"><input type="checkbox" id="alerts" ${alertsOn ? "checked" : ""}><span class="sw"></span>Email alerts</label>
-      <span class="who">${esc(user.email)}</span>
-      <button class="link" id="signout">Sign out</button>
-    </div></header>`;
+      <div class="me"><span>${esc(user.email)}</span><button class="link" id="signout">Sign out</button></div>
+    </div></aside>`;
 
   let body;
   if (onPlan) {
-    body = `<p class="crumb"><a href="#">← Back to my pages</a></p>
-      <div class="pagehead"><div><h1>Plan & pricing</h1><p class="sub">You're on the free plan while Page Watcher is in beta.</p></div></div>
+    body = `      <div class="pagehead"><div><h1>Plan & pricing</h1><p class="sub">You're on the free plan while Page Watcher is in beta.</p></div></div>
       <div class="grid2">
         <div class="card"><h2>Free</h2><p class="price">$0</p><ul class="ticks"><li>${MAX} pages, checked once a day</li><li>Only-what-changed view and daily email</li><li>${watches.length} of ${MAX} pages used</li></ul></div>
         <div class="card feature"><h2>Pro <span class="pill ck">founding offer</span></h2><p class="price">$9<small>/mo</small> <s>$19</s></p>
           <ul class="ticks"><li>25 pages, checked every 6 hours</li><li>Screenshots of the change, Slack and webhooks</li><li>Country checks and AI "why it matters"</li><li>Price locked for life, first 50 people only</li></ul>
           <a class="btn" href="mailto:hello@serpsignal.fyi?subject=Founding%20spot%20for%20Pro&body=Hi%2C%20please%20save%20me%20a%20founding%20spot.">Reserve my spot</a></div>
       </div>`;
+  } else if (view === "changes") {
+    const f = state.filter || "";
+    const list = live.filter((c) => !f || c.watchId === f);
+    body = `<div class="pagehead"><div><h1>Changes</h1><p class="sub">Every change we found, newest first. Only the changed parts are shown.</p></div></div>
+      <div class="card feed">
+        <div class="filters">
+          <select id="f-page" aria-label="Filter by page"><option value="">All pages</option>${watches.map((w) => `<option value="${esc(w.id)}" ${f === w.id ? "selected" : ""}>${esc(w.label || host(w.url))}</option>`).join("")}</select>
+          <span class="muted">${list.length} change${list.length === 1 ? "" : "s"}</span>
+        </div>
+        ${list.length ? list.map((c) => oneChange(c, { showPage: true })).join("") : `<p class="empty">${live.length ? "No changes on this page yet." : "No changes yet. Most pages change every few days or weeks, so this fills up over time. We'll email you when something changes."}</p>`}</div>`;
   } else {
-    const ids = new Set(watches.map((w) => w.id));
-    const recent = changes.filter((c) => ids.has(c.watchId)).slice(0, 8);
+    const recent = live.slice(0, 8);
     body = `<div class="pagehead"><div><h1>My pages</h1><p class="sub">${watches.length} of ${MAX} free pages used · each page is checked once a day</p></div>
         <div><form class="add" id="add">
           <input type="url" id="url" placeholder="https://competitor.com/pricing" required ${full ? "disabled" : ""} aria-label="Page address">
@@ -166,7 +178,7 @@ function shell(state, act) {
   }
 
   $app.className = "in";
-  $app.innerHTML = `${top}<main>${body}<footer class="foot"><a href="https://serpsignal.fyi/privacy.html">Privacy</a> · <a href="https://serpsignal.fyi/terms.html">Terms</a> · <a href="mailto:hello@serpsignal.fyi">Contact</a></footer></main>`;
+  $app.innerHTML = `<div class="wrap">${side}<main>${body}<footer class="foot"><a href="https://serpsignal.fyi/privacy.html">Privacy</a> · <a href="https://serpsignal.fyi/terms.html">Terms</a> · <a href="mailto:hello@serpsignal.fyi">Contact</a></footer></main></div>`;
 
   // ---- wiring ----
   document.getElementById("signout").onclick = act.signOut;
@@ -200,6 +212,8 @@ function shell(state, act) {
     if (confirm("Stop watching this page? It will be removed from your list.")) act.remove(b.dataset.del);
     else act.rerender();
   }));
+  const fp = document.getElementById("f-page");
+  if (fp) fp.onchange = () => { state.filter = fp.value; act.rerender(); };
   const al = document.getElementById("alerts");
   if (al) al.onchange = (e) => act.setAlerts(e.target.checked);
 }
