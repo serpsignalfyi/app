@@ -1,6 +1,6 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
-import { changeHtml } from "./changes.js?v=6";
+import { changeHtml } from "./changes.js?v=7";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
 const FRESH_MS = 10 * 60 * 1000;      // a just-added or just-requested page shows "checking…" for up to 10 minutes
@@ -94,27 +94,30 @@ const snapshotHtml = (snap = {}) => `<div class="snapbox"><div class="snaptitle"
     <dt>Schema</dt><dd>${esc((snap.schema || []).join(", ")) || "<i>none</i>"}</dd>
   </dl></div>`;
 
+const cardChange = (c) => `<div class="change"><div class="chead"><span class="field">${esc(c.fieldLabel || fieldName(c.field))}</span><span class="cdate">${day(ms(c.detectedAt))}</span></div>${changeHtml(c)}</div>`;
+
 function pageCard(w, changes) {
   const s = statusOf(w), ok = canCheck(w), mine = changes.filter((c) => c.watchId === w.id);
   const open = expanded.has(w.id), n = mine.length;
   const latest = mine[0];
-  let body;
+  const isNew = latest && Date.now() - ms(latest.detectedAt) < DAY_MS;
+  const meta = !w.lastChecked ? (s.busy ? "First check is running, about a minute" : "Waiting for the first check")
+    : `Checked ${ago(ms(w.lastChecked))} · next check ${until(ms(w.lastChecked) + DAY_MS)}`;
+  const toggle = (label) => `<button class="more" data-toggle="${esc(w.id)}">${label}</button>`;
+  let body = "";
   if (open) {
-    body = `${n ? `<div class="hist"><div class="snaptitle">All changes (${n})</div>${mine.map((c) => oneChange(c)).join("")}</div>` : ""}
-      ${w.snapshot ? snapshotHtml(w.snapshot) : ""}
-      <button class="more" data-toggle="${esc(w.id)}">Hide ▴</button>`;
+    body = `${n ? `<div class="hist">${mine.map(cardChange).join("")}</div>` : ""}
+      ${w.snapshot ? snapshotHtml(w.snapshot) : ""}${toggle("Hide ▴")}`;
   } else if (latest) {
-    body = `<div class="latest"><span class="lt">Latest change</span>${oneChange(latest)}</div>
-      <button class="more" data-toggle="${esc(w.id)}">${n > 1 ? `See all ${n} changes` : "See what we saw on the page"} ▾</button>`;
-  } else {
-    body = `<p class="nochange">${w.lastChecked ? "No changes yet. We'll show them here and email you when something changes." : "First check is running. This takes about a minute."}</p>
-      ${w.snapshot ? `<button class="more" data-toggle="${esc(w.id)}">See what we saw on the page ▾</button>` : ""}`;
+    body = `<div class="latest">${cardChange(latest)}</div>${toggle(n > 1 ? `See all ${n} changes ▾` : "See what we saw on the page ▾")}`;
   }
-  return `<article class="pcard">
+  return `<article class="pcard ${n ? "" : "quiet"}">
     <div class="ptop">
-      <div class="pinfo"><div class="pn">${esc(w.label || host(w.url))} <span class="pill ${s.cls}">${s.text}</span></div>
+      <div class="pinfo"><div class="pn">${isNew ? `<span class="dot" title="Changed in the last 24 hours"></span>` : ""}${esc(w.label || host(w.url))}
+          ${n ? `<span class="pill cnt">${n} change${n === 1 ? "" : "s"}</span>` : ""}
+          ${s.cls === "ok" ? "" : `<span class="pill ${s.cls}">${s.text}</span>`}</div>
         <div class="pu">${esc(shortUrl(w.url))}</div>
-        <div class="pmeta">Last check: ${esc(ago(ms(w.lastChecked)))} · ${n} change${n === 1 ? "" : "s"} found</div>
+        <div class="pmeta">${esc(meta)}${!n && w.snapshot && !open ? ` · ${toggle("Peek ▾")}` : ""}</div>
         ${w.lastError ? `<div class="pu err-t">${esc(w.lastError)}</div>` : ""}</div>
       <div class="acts">
         <button class="btn l" data-check="${esc(w.id)}" ${ok ? "" : "disabled"} title="${ok ? "Check this page now" : "You can check again a few minutes after the last check"}">↻ Check now</button>
@@ -122,8 +125,20 @@ function pageCard(w, changes) {
           ${openMenu === w.id ? `<div class="menu"><a href="${esc(withUtm(w.url))}" target="_blank" rel="noopener" data-open>Open page ↗</a><button class="danger" data-del="${esc(w.id)}">Remove</button></div>` : ""}</div>
       </div>
     </div>
-    <div class="pbody">${body}</div>
+    ${body ? `<div class="pbody">${body}</div>` : ""}
   </article>`;
+}
+
+function pageList(watches, live, state) {
+  const latestOf = (w) => Math.max(0, ...live.filter((c) => c.watchId === w.id).map((c) => ms(c.detectedAt)));
+  const sorted = [...watches].sort((a, b) => latestOf(b) - latestOf(a) || ms(a.createdAt) - ms(b.createdAt));
+  const changed = sorted.filter((w) => latestOf(w)), quiet = sorted.filter((w) => !latestOf(w));
+  const pf = state.pf || "all";
+  const show = pf === "changed" ? changed : pf === "quiet" ? quiet : sorted;
+  const tab = (k, label, n) => `<button class="${pf === k ? "on" : ""}" data-pf="${k}">${label} <span>${n}</span></button>`;
+  return `<div class="pfilter">${tab("all", "All", sorted.length)}${tab("changed", "With changes", changed.length)}${tab("quiet", "No changes yet", quiet.length)}</div>
+    ${show.length ? show.map((w) => pageCard(w, live)).join("") : `<p class="empty">${pf === "changed" ? "None of your pages have changed yet." : "Every page you watch has changes."}</p>`}
+    ${quiet.length && pf !== "changed" ? `<p class="hint quietnote">Pages with no changes yet stay compact. We'll show the change here and email you when one does change.</p>` : ""}`;
 }
 
 function shell(state, act) {
@@ -140,19 +155,22 @@ function shell(state, act) {
     <a class="logo" href="#"><img src="${LOGO}" alt="" width="28" height="28">SerpSignal <span class="tag">beta</span></a>
     <nav>${nav("pages", "#", "◎", "My pages", watches.length)}${nav("changes", "#changes", "↺", "Changes", live.length)}</nav>
     <div class="sbot">
-      <nav>${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
       <label class="tog" title="One email a day, only on days with changes"><input type="checkbox" id="alerts" ${alertsOn ? "checked" : ""}><span class="sw"></span>Email alerts</label>
-      <div class="me"><span>${esc(user.email)}</span><button class="link" id="signout">Sign out</button></div>
+      <nav>${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
+      <div class="me"><span class="em" title="${esc(user.email)}">${esc(user.email)}</span><button class="out-row" id="signout"><span class="ic">↪</span>Sign out</button></div>
     </div></aside>`;
 
   let body;
   if (onPlan) {
     body = `      <div class="pagehead"><div><h1>Plan & pricing</h1><p class="sub">You're on the free plan while Page Watcher is in beta.</p></div></div>
-      <div class="grid2">
-        <div class="card"><h2>Free</h2><p class="price">$0</p><ul class="ticks"><li>${MAX} pages, checked once a day</li><li>Only-what-changed view and daily email</li><li>${watches.length} of ${MAX} pages used</li></ul></div>
+      <div class="plans">
+        <div class="card"><h2>Free</h2><p class="price">$0<small>/mo</small></p>
+          <ul class="ticks"><li>${MAX} pages, checked once a day</li><li>Only-what-changed view</li><li>Daily email when something changes</li><li>Change history for every page</li></ul>
+          <div class="used">${watches.length} of ${MAX} pages used<div class="bar"><i style="width:${Math.min(100, (watches.length / MAX) * 100)}%"></i></div></div>
+          <button class="btn l wide" disabled>Your current plan</button></div>
         <div class="card feature"><h2>Pro <span class="pill ck">founding offer</span></h2><p class="price">$9<small>/mo</small> <s>$19</s></p>
           <ul class="ticks"><li>25 pages, checked every 6 hours</li><li>Screenshots of the change, Slack and webhooks</li><li>Country checks and AI "why it matters"</li><li>Price locked for life, first 50 people only</li></ul>
-          <a class="btn" href="mailto:hello@serpsignal.fyi?subject=Founding%20spot%20for%20Pro&body=Hi%2C%20please%20save%20me%20a%20founding%20spot.">Reserve my spot</a></div>
+          <a class="btn wide" href="mailto:hello@serpsignal.fyi?subject=Founding%20spot%20for%20Pro&body=Hi%2C%20please%20save%20me%20a%20founding%20spot.">Reserve my spot</a></div>
       </div>`;
   } else if (view === "changes") {
     const f = state.filter || "";
@@ -172,7 +190,7 @@ function shell(state, act) {
           <button class="btn" ${full ? "disabled" : ""}>+ Watch page</button></form>
         <p class="err" id="adderr" hidden></p>${full ? `<p class="hint">You've used all ${MAX} free pages. Remove one to add another.</p>` : ""}</div></div>
       <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan">See the offer →</a></div>
-      ${watches.length ? watches.map((w) => pageCard(w, changes)).join("") : `<div class="card"><p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p></div>`}
+      ${watches.length ? pageList(watches, live, state) : `<div class="card"><p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p></div>`}
       ${chips()}
       ${new Set(recent.map((c) => c.watchId)).size > 1 ? `<div class="card feed recent"><h2>Recent changes on all pages</h2>${recent.map((c) => oneChange(c, { showPage: true })).join("")}</div>` : ""}`;
   }
@@ -181,7 +199,20 @@ function shell(state, act) {
   $app.innerHTML = `<div class="wrap">${side}<main>${body}<footer class="foot"><a href="https://serpsignal.fyi/privacy.html">Privacy</a> · <a href="https://serpsignal.fyi/terms.html">Terms</a> · <a href="mailto:hello@serpsignal.fyi">Contact</a></footer></main></div>`;
 
   // ---- wiring ----
-  document.getElementById("signout").onclick = act.signOut;
+  document.getElementById("signout").onclick = () => {
+    const m = document.createElement("div");
+    m.className = "modal";
+    m.innerHTML = `<div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mt"><h3 id="mt">Sign out?</h3><p>You'll stop seeing your pages here until you sign in again. We'll keep checking them and emailing you.</p>
+      <div class="mact"><button class="btn l" data-x>Cancel</button><button class="btn" data-yes>Sign out</button></div></div>`;
+    const close = () => m.remove();
+    m.onclick = (e) => { if (e.target === m) close(); };
+    m.querySelector("[data-x]").onclick = close;
+    m.querySelector("[data-yes]").onclick = () => { close(); act.signOut(); };
+    document.addEventListener("keydown", function esc(e) { if (e.key === "Escape") { close(); document.removeEventListener("keydown", esc); } });
+    document.body.appendChild(m);
+    m.querySelector("[data-x]").focus();
+  };
+  document.querySelectorAll("[data-pf]").forEach((b) => (b.onclick = () => { state.pf = b.dataset.pf; act.rerender(); }));
   const add = document.getElementById("add");
   if (add) add.onsubmit = async (e) => {
     e.preventDefault();
