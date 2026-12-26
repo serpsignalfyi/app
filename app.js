@@ -1,6 +1,6 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
-import { changeHtml } from "./changes.js?v=11";
+import { changeHtml } from "./changes.js?v=12";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
 const FEEDBACK_URL = "https://api.serpsignal.fyi/feedback";
@@ -219,7 +219,9 @@ function emailModal(user, settings, act) {
 
 function shell(state, act) {
   const { user, watches, changes, settings } = state;
-  const view = { plan: "plan", changes: "changes", settings: "settings" }[location.hash.replace(/^#\/?/, "")] || "pages";
+  const [hv, hsub] = location.hash.replace(/^#\/?/, "").split("/");
+  const view = { plan: "plan", changes: "changes", settings: "settings" }[hv] || "pages";
+  const stab = ["feedback", "tracking", "email", "appearance"].includes(hsub) ? hsub : "feedback";
   const onPlan = view === "plan";
   const full = watches.length >= MAX;
   const alertsOn = settings.emailAlerts !== false;
@@ -232,7 +234,7 @@ function shell(state, act) {
     <a class="logo" href="#"><img src="${LOGO}" alt="" width="28" height="28">SerpSignal <span class="tag">beta</span></a>
     <nav>${nav("pages", "#", "◎", "My pages", watches.length)}${nav("changes", "#changes", "↺", "Changes", live.length)}</nav>
     <div class="sbot">
-      <nav>${nav("settings", "#settings", "⚙", "Settings")}${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
+      <nav>${nav("settings", "#settings", `<i class="gear">⚙︎</i>`, "Settings")}${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
       <div class="me"><span class="em" title="${esc(user.email)}">${esc(user.email)}</span><button class="out-row" id="signout"><span class="ic">↪</span>Sign out</button></div>
     </div></aside>`;
 
@@ -252,35 +254,9 @@ function shell(state, act) {
     const t = getTheme();
     const sw = (id, on, title, desc) => `<label class="opt"><span class="otext"><b>${title}</b><span>${desc}</span></span>
       <input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw"></span></label>`;
-    body = `<div class="pagehead"><div><h1>Settings</h1><p class="sub">Appearance, emails, what we track, and a direct line to us.</p></div></div>
-      <section class="card set">
-        <h2>Appearance</h2>
-        <div class="seg3" role="radiogroup" aria-label="Theme">
-          ${[["day", "☀ Day"], ["night", "☾ Night"], ["auto", "Match my computer"]].map(([k, l]) => `<button role="radio" aria-checked="${t === k}" data-theme-pick="${k}">${l}</button>`).join("")}
-        </div>
-      </section>
-      <section class="card set">
-        <h2>Email</h2>
-        <p class="sub">Emails go to <b>${esc(user.email)}</b>.</p>
-        <div class="opts">
-          ${sw("s-alerts", alertsOn, "Change alerts", "One email a day, only on days a page you watch changed.")}
-          <p class="warn" id="s-warn" ${alertsOn ? "hidden" : ""}>You won't hear when a competitor changes a page. You can still see changes here in the app.</p>
-          ${sw("s-news", newsOn, "Product news & offers", "New features and offers. About once a month at most.")}
-        </div>
-      </section>
-      <section class="card set">
-        <h2>What we track</h2>
-        <dl class="tracklist">${TRACKED.map(([k, d]) => `<dt>${k}</dt><dd>${d}</dd>`).join("")}</dl>
-        <div class="wish">
-          <h3>What else should we track?</h3>
-          <p class="sub">Tick anything you'd find useful. The most-asked ones get built first.</p>
-          <div class="picks">${WISH.map((w) => `<label class="pick"><input type="checkbox" value="${esc(w)}" ${draft.picks.includes(w) ? "checked" : ""}><span>${esc(w)}</span></label>`).join("")}</div>
-          <input type="text" id="w-other" maxlength="200" placeholder="Something else? Tell us" aria-label="Something else to track" value="${esc(draft.other)}">
-          <p class="err" id="w-err" hidden></p>
-          <div class="sendrow"><button class="btn" id="w-send" ${draft.wDone ? "hidden" : ""}>Send</button><span class="done" id="w-done" ${draft.wDone ? "" : "hidden"}>✓ Thanks, this helps us decide what to build next.</span></div>
-        </div>
-      </section>
-      <section class="card set">
+    const tabs = [["feedback", "Feedback"], ["tracking", "What we track"], ["email", "Email"], ["appearance", "Appearance"]];
+    const sections = {
+      feedback: `<section class="card set">
         <h2>Feedback</h2>
         <p class="sub">Questions, bugs or ideas. It goes straight to us, and we'll reply to ${esc(user.email)}.</p>
         <div class="fb">
@@ -289,7 +265,41 @@ function shell(state, act) {
           <p class="err" id="f-err" hidden></p>
           <div class="sendrow"><button class="btn" id="f-send" ${draft.fDone ? "hidden" : ""}>Send</button><span class="done" id="f-done" ${draft.fDone ? "" : "hidden"}>✓ Thanks! We'll reply soon.</span></div>
         </div>
-      </section>`;
+      </section>
+      <section class="card set">
+        <h2>What else should we track?</h2>
+        <p class="sub">Tick anything you'd find useful. The most-asked ones get built first. <a href="#settings/tracking">See what we track today</a></p>
+        <div class="picks">${WISH.map((w) => `<label class="pick"><input type="checkbox" value="${esc(w)}" ${draft.picks.includes(w) ? "checked" : ""}><span>${esc(w)}</span></label>`).join("")}</div>
+        <input type="text" id="w-other" maxlength="200" placeholder="Something else? Tell us" aria-label="Something else to track" value="${esc(draft.other)}">
+        <p class="err" id="w-err" hidden></p>
+        <div class="sendrow"><button class="btn" id="w-send" ${draft.wDone ? "hidden" : ""}>Send</button><span class="done" id="w-done" ${draft.wDone ? "" : "hidden"}>✓ Thanks, this helps us decide what to build next.</span></div>
+      </section>`,
+      tracking: `<section class="card set">
+        <h2>What we track</h2>
+        <p class="sub">On every page you watch, once a day.</p>
+        <dl class="tracklist">${TRACKED.map(([k, d]) => `<dt>${k}</dt><dd>${d}</dd>`).join("")}</dl>
+        <p class="hint">Missing something? <a href="#settings/feedback">Tell us what else to track</a></p>
+      </section>`,
+      email: `<section class="card set">
+        <h2>Email</h2>
+        <p class="sub">Emails go to <b>${esc(user.email)}</b>.</p>
+        <div class="opts">
+          ${sw("s-alerts", alertsOn, "Change alerts", "One email a day, only on days a page you watch changed.")}
+          <p class="warn" id="s-warn" ${alertsOn ? "hidden" : ""}>You won't hear when a competitor changes a page. You can still see changes here in the app.</p>
+          ${sw("s-news", newsOn, "Product news & offers", "New features and offers. About once a month at most.")}
+        </div>
+      </section>`,
+      appearance: `<section class="card set">
+        <h2>Appearance</h2>
+        <p class="sub">Saved in this browser.</p>
+        <div class="seg3" role="radiogroup" aria-label="Theme">
+          ${[["day", "☀ Day"], ["night", "☾ Night"], ["auto", "Match my computer"]].map(([k, l]) => `<button role="radio" aria-checked="${t === k}" data-theme-pick="${k}">${l}</button>`).join("")}
+        </div>
+      </section>`,
+    };
+    body = `<div class="pagehead"><div><h1>Settings</h1></div></div>
+      <nav class="stabs" role="tablist" aria-label="Settings">${tabs.map(([k, l]) => `<a role="tab" href="#settings/${k}" aria-selected="${stab === k}" class="${stab === k ? "on" : ""}">${l}</a>`).join("")}</nav>
+      ${sections[stab]}`;
   } else if (view === "changes") {
     const f = state.filter || "";
     const list = live.filter((c) => !f || c.watchId === f);
@@ -309,7 +319,7 @@ function shell(state, act) {
         <p class="err" id="adderr" hidden></p>${full ? `<p class="hint">You've used all ${MAX} free pages. Remove one to add another.</p>` : ""}</div></div>
       ${policySeen() ? "" : `<div class="pnote" role="status"><span><b>We updated our privacy policy</b> on 26 Dec. It now covers Page Watcher: the pages you add, the changes we find and your email settings.</span>
         <span class="pact"><a href="https://serpsignal.fyi/privacy.html#changes" target="_blank" rel="noopener">Read what changed</a><button class="btn l" id="pok">Got it</button></span></div>`}
-      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan" data-offer>See the offer →</a>${newsOn ? "" : `<a class="newslink" href="#settings">Get launch news by email</a>`}</div>
+      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan" data-offer>See the offer →</a>${newsOn ? "" : `<a class="newslink" href="#settings/email">Get launch news by email</a>`}</div>
       ${watches.length ? pageList(watches, live, state) : `<div class="card"><p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p></div>`}
       ${new Set(recent.map((c) => c.watchId)).size > 1 ? `<div class="card feed recent"><h2>Recent changes on all pages</h2>${recent.map((c) => oneChange(c, { showPage: true })).join("")}</div>` : ""}`;
   }
@@ -509,7 +519,7 @@ async function start() {
   act.rerender = render;
   window.addEventListener("hashchange", render);
   window.addEventListener("pw-rerender", render);
-  setInterval(() => { if (auth.currentUser && !document.querySelector("input:focus, select:focus, textarea:focus") && location.hash !== "#settings") render(); }, 60000);
+  setInterval(() => { if (auth.currentUser && !document.querySelector("input:focus, select:focus, textarea:focus") && !location.hash.startsWith("#settings")) render(); }, 60000);
 
   A.onAuthStateChanged(auth, async (user) => {
     unsub.forEach((u) => u()); unsub = [];

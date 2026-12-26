@@ -67,7 +67,7 @@ nav .c { margin-left: auto; font-size: 12px; background: var(--rule); color: var
 .sbot { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
 .srow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-align: left; }
 .srow:hover { background: var(--bg); color: var(--ink); }
-.srow .ic { width: 16px; text-align: center; }
+.srow .ic { width: 18px; text-align: center; }
 .srow .st { margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--rule); color: var(--muted); }
 .srow .st.on { background: var(--green-tint); color: var(--green); }
 .sbot > .srow { border-bottom: 1px solid var(--rule); border-radius: 10px 10px 0 0; padding-bottom: 12px; margin-bottom: 2px; }
@@ -311,3 +311,13 @@ input[type="url"] { color: var(--ink); }
   .sbot nav { flex-direction: row; gap: 2px; }
   .seg3 button { padding: 6px 10px; font-size: 13px; }
 }
+
+/* settings tabs */
+nav.stabs { flex-direction: row; display: flex; gap: 4px; border-bottom: 1px solid var(--rule); margin: -4px 0 18px; overflow-x: auto; }
+nav.stabs a { display: block; border-radius: 0; background: none; padding: 10px 14px; font-size: 14px; font-weight: 500; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+nav.stabs a:hover { color: var(--ink); background: none; }
+nav.stabs a.on { background: none; color: var(--violet); border-bottom-color: var(--violet); font-weight: 600; }
+.card.set .sub a, .card.set .hint a { font-weight: 600; text-decoration: none; }
+nav .ic { width: 18px; font-size: 16px; line-height: 1; display: inline-flex; justify-content: center; }
+nav .ic .gear { font-style: normal; font-size: 19px; line-height: 1; position: relative; top: -1px; }
+@media (max-width: 760px) { nav.stabs { width: 100%; order: 0; } nav.stabs a { padding: 9px 10px; font-size: 13px; } }
