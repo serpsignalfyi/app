@@ -66,3 +66,15 @@ form.add input:focus { outline: 2px solid var(--violet); outline-offset: 1px; bo
 .pill.pulse { animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .pill.pulse { animation: none; } }
+
+/* only-what-changed view */
+.change .field { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--violet); background: var(--violet-tint); border-radius: 999px; padding: 3px 9px; margin: 2px 0 8px; }
+.change .pair { margin: 0 0 8px; }
+.change .ln { font-size: 15px; line-height: 1.55; margin: 2px 0; word-break: break-word; }
+.change .ln.was { color: var(--muted); font-size: 14px; }
+.change .lab { display: inline-block; width: 56px; color: var(--muted); font-size: 13px; }
+.change del { background: var(--red-tint); color: var(--red); border-radius: 4px; padding: 0 3px; }
+.change ins { text-decoration: none; background: var(--green-tint); color: var(--green); font-weight: 600; border-radius: 4px; padding: 0 3px; }
+.change .plus b { color: var(--green); }
+.change .minus { color: var(--muted); }
+.change .minus b { color: var(--red); }

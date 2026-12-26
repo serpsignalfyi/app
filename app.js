@@ -1,5 +1,6 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
+import { changeHtml } from "./changes.js?v=3";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
 const FRESH_MS = 10 * 60 * 1000; // a just-added page shows "checking now" for 10 minutes
@@ -103,9 +104,8 @@ function changeRow(c, w) {
   const d = new Date(ms(c.detectedAt));
   return `<div class="change">
     <div class="head"><span>${esc(host(c.url))}${c.label ? " · " + esc(c.label) : ""}</span><span>${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span></div>
-    <div class="field">${esc(fieldName(c.field))}</div>
-    ${c.old ? `<div class="old">${esc(c.old)}</div>` : `<div class="old" style="text-decoration:none;opacity:.7">(empty)</div>`}
-    ${c.new ? `<div class="new">${esc(c.new)}</div>` : `<div class="new" style="opacity:.7">(removed)</div>`}
+    <div class="field">${esc(c.fieldLabel || fieldName(c.field))}</div>
+    ${changeHtml(c)}
   </div>`;
 }
 const FIELD_NAMES = { title: "Title", description: "Meta description", canonical: "Canonical", robots: "Robots", h1: "H1", h2: "H2 headings", ctas: "Buttons / CTAs", pricing: "Pricing text", schema: "Schema types", words: "Word count" };
