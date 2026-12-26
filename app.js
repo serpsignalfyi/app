@@ -1,8 +1,9 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
-import { changeHtml } from "./changes.js?v=8";
+import { changeHtml } from "./changes.js?v=11";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
+const FEEDBACK_URL = "https://api.serpsignal.fyi/feedback";
 const FRESH_MS = 10 * 60 * 1000;      // a just-added or just-requested page shows "checking…" for up to 10 minutes
 const CHECK_GAP_MS = 5 * 60 * 1000;   // "Check now" at most once every 5 minutes per page
 const DAY_MS = 24 * 3600 * 1000;
@@ -12,7 +13,11 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const ms = (t) => (t && t.toMillis ? t.toMillis() : t || 0);
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 const shortUrl = (u) => String(u).replace(/^https?:\/\/(www\.)?/, "");
-const track = (name, p = {}) => { try { gtag("event", name, p); } catch { /* fine */ } };
+let usageHit = () => {};               // set once signed in (live mode): counts feature use for the admin dashboard
+const track = (name, p = {}) => {
+  try { gtag("event", name, p); } catch { /* fine */ }
+  try { usageHit(name.replace(/^pw_/, "")); } catch { /* never block the app */ }
+};
 const ago = (t) => {
   if (!t) return "not checked yet";
   const m = Math.round((Date.now() - t) / 60000);
@@ -29,7 +34,26 @@ const until = (t) => {
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const FIELD_NAMES = { title: "Title", description: "Meta description", canonical: "Canonical", robots: "Robots", h1: "H1", h2: "H2 headings", ctas: "Buttons / CTAs", pricing: "Pricing text", schema: "Schema types", words: "Word count" };
 const fieldName = (f) => FIELD_NAMES[f] || f;
-const TRACKED = ["Title", "Meta description", "H1 / H2", "Buttons", "Prices", "Schema", "Canonical", "Robots"];
+const TRACKED = [
+  ["Title", "The page title shown in Google results and the browser tab."],
+  ["Meta description", "The short summary under the title in Google results."],
+  ["H1 / H2 headings", "The main headline and section headings: often the first sign of new messaging."],
+  ["Buttons / CTAs", "Button text like \"Start free\" or \"Book a demo\", added, removed or reworded."],
+  ["Prices", "Any price text on the page, like \"$19/mo\" or \"Free for 3 users\"."],
+  ["Schema", "The structured data types (Product, FAQ, Review…) the page tells Google about."],
+  ["Canonical", "Which address the page says is the main version: changes can mean a move or merge."],
+  ["Robots", "Whether the page asks Google to index it or follow its links."],
+];
+const draft = { picks: [], other: "", topic: "Question", msg: "", wDone: false, fDone: false }; // keeps typing safe across refreshes
+const WISH = ["Images", "Word count", "Internal links", "Page speed", "Reviews / ratings", "Job posts", "Blog posts", "Screenshots"];
+// Day / Night / Auto, remembered in this browser
+const getTheme = () => { try { return localStorage.getItem("ssTheme") || "auto"; } catch { return "auto"; } };
+const applyTheme = (t) => {
+  const dark = t === "night" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+};
+applyTheme(getTheme());
+try { matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(getTheme())); } catch { /* fine */ }
 
 const requested = {};                 // watchId -> time "Check now" was pressed (this browser only)
 let openMenu = null;                  // which ⋯ menu is open
@@ -78,9 +102,10 @@ const withUtm = (u) => {
     return x.toString();
   } catch { return u; }
 };
-const expanded = new Set();           // which page cards are opened up
+const expanded = new Set();
+const POLICY_V = 2;
+const policySeen = () => { try { return Number(localStorage.getItem("ssPolicySeen")) >= POLICY_V; } catch { return true; } };           // which page cards are opened up
 
-const chips = () => `<div class="chips"><span class="lbl">We track:</span>${TRACKED.map((t) => `<span>${t}</span>`).join("")}</div>`;
 const oneChange = (c, { showPage } = {}) => `<div class="change">
     <div class="head"><span>${showPage ? esc(c.label || host(c.url)) : ""}</span><span>${day(ms(c.detectedAt))}</span></div>
     <div class="field">${esc(c.fieldLabel || fieldName(c.field))}</div>${changeHtml(c)}</div>`;
@@ -138,7 +163,7 @@ function pageList(watches, live, state) {
   const tab = (k, label, n) => `<button class="${pf === k ? "on" : ""}" data-pf="${k}">${label} <span>${n}</span></button>`;
   return `<div class="pfilter">${tab("all", "All", sorted.length)}${tab("changed", "With changes", changed.length)}${tab("quiet", "No changes yet", quiet.length)}</div>
     ${show.length ? show.map((w) => pageCard(w, live)).join("") : `<p class="empty">${pf === "changed" ? "None of your pages have changed yet." : "Every page you watch has changes."}</p>`}
-    ${quiet.length && pf !== "changed" ? `<p class="hint quietnote">Pages with no changes yet stay compact. We'll show the change here and email you when one does change.</p>` : ""}`;
+`;
 }
 
 function openModal(html, onReady) {
@@ -184,6 +209,7 @@ function emailModal(user, settings, act) {
         track("pw_email_settings", { alerts: a.checked, news: n.checked });
         close(); toast("Email settings saved");
       } catch (x) {
+        console.error("Email settings save failed:", x);
         const er = m.querySelector("#o-err"); er.hidden = false; er.textContent = "Couldn't save. Please try again.";
         b.disabled = false; b.textContent = "Save";
       }
@@ -193,7 +219,7 @@ function emailModal(user, settings, act) {
 
 function shell(state, act) {
   const { user, watches, changes, settings } = state;
-  const view = { plan: "plan", changes: "changes" }[location.hash.replace(/^#\/?/, "")] || "pages";
+  const view = { plan: "plan", changes: "changes", settings: "settings" }[location.hash.replace(/^#\/?/, "")] || "pages";
   const onPlan = view === "plan";
   const full = watches.length >= MAX;
   const alertsOn = settings.emailAlerts !== false;
@@ -206,8 +232,7 @@ function shell(state, act) {
     <a class="logo" href="#"><img src="${LOGO}" alt="" width="28" height="28">SerpSignal <span class="tag">beta</span></a>
     <nav>${nav("pages", "#", "◎", "My pages", watches.length)}${nav("changes", "#changes", "↺", "Changes", live.length)}</nav>
     <div class="sbot">
-      <button class="srow" id="emailset"><span class="ic">✉</span>Email settings<span class="st ${alertsOn ? "on" : ""}">${alertsOn ? "On" : "Off"}</span></button>
-      <nav>${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
+      <nav>${nav("settings", "#settings", "⚙", "Settings")}${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
       <div class="me"><span class="em" title="${esc(user.email)}">${esc(user.email)}</span><button class="out-row" id="signout"><span class="ic">↪</span>Sign out</button></div>
     </div></aside>`;
 
@@ -223,6 +248,48 @@ function shell(state, act) {
           <ul class="ticks"><li>25 pages, checked every 6 hours</li><li>Screenshots of the change, Slack and webhooks</li><li>Country checks and AI "why it matters"</li><li>Price locked for life, first 50 people only</li></ul>
           <a class="btn wide" href="mailto:hello@serpsignal.fyi?subject=Founding%20spot%20for%20Pro&body=Hi%2C%20please%20save%20me%20a%20founding%20spot.">Reserve my spot</a></div>
       </div>`;
+  } else if (view === "settings") {
+    const t = getTheme();
+    const sw = (id, on, title, desc) => `<label class="opt"><span class="otext"><b>${title}</b><span>${desc}</span></span>
+      <input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw"></span></label>`;
+    body = `<div class="pagehead"><div><h1>Settings</h1><p class="sub">Appearance, emails, what we track, and a direct line to us.</p></div></div>
+      <section class="card set">
+        <h2>Appearance</h2>
+        <div class="seg3" role="radiogroup" aria-label="Theme">
+          ${[["day", "☀ Day"], ["night", "☾ Night"], ["auto", "Match my computer"]].map(([k, l]) => `<button role="radio" aria-checked="${t === k}" data-theme-pick="${k}">${l}</button>`).join("")}
+        </div>
+      </section>
+      <section class="card set">
+        <h2>Email</h2>
+        <p class="sub">Emails go to <b>${esc(user.email)}</b>.</p>
+        <div class="opts">
+          ${sw("s-alerts", alertsOn, "Change alerts", "One email a day, only on days a page you watch changed.")}
+          <p class="warn" id="s-warn" ${alertsOn ? "hidden" : ""}>You won't hear when a competitor changes a page. You can still see changes here in the app.</p>
+          ${sw("s-news", newsOn, "Product news & offers", "New features and offers. About once a month at most.")}
+        </div>
+      </section>
+      <section class="card set">
+        <h2>What we track</h2>
+        <dl class="tracklist">${TRACKED.map(([k, d]) => `<dt>${k}</dt><dd>${d}</dd>`).join("")}</dl>
+        <div class="wish">
+          <h3>What else should we track?</h3>
+          <p class="sub">Tick anything you'd find useful. The most-asked ones get built first.</p>
+          <div class="picks">${WISH.map((w) => `<label class="pick"><input type="checkbox" value="${esc(w)}" ${draft.picks.includes(w) ? "checked" : ""}><span>${esc(w)}</span></label>`).join("")}</div>
+          <input type="text" id="w-other" maxlength="200" placeholder="Something else? Tell us" aria-label="Something else to track" value="${esc(draft.other)}">
+          <p class="err" id="w-err" hidden></p>
+          <div class="sendrow"><button class="btn" id="w-send" ${draft.wDone ? "hidden" : ""}>Send</button><span class="done" id="w-done" ${draft.wDone ? "" : "hidden"}>✓ Thanks, this helps us decide what to build next.</span></div>
+        </div>
+      </section>
+      <section class="card set">
+        <h2>Feedback</h2>
+        <p class="sub">Questions, bugs or ideas. It goes straight to us, and we'll reply to ${esc(user.email)}.</p>
+        <div class="fb">
+          <label class="fl">Topic<select id="f-topic">${["Question", "Bug", "Idea", "Other"].map((x) => `<option ${draft.topic === x ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+          <label class="fl">Message<textarea id="f-msg" rows="5" maxlength="3000" placeholder="What's on your mind?">${esc(draft.msg)}</textarea></label>
+          <p class="err" id="f-err" hidden></p>
+          <div class="sendrow"><button class="btn" id="f-send" ${draft.fDone ? "hidden" : ""}>Send</button><span class="done" id="f-done" ${draft.fDone ? "" : "hidden"}>✓ Thanks! We'll reply soon.</span></div>
+        </div>
+      </section>`;
   } else if (view === "changes") {
     const f = state.filter || "";
     const list = live.filter((c) => !f || c.watchId === f);
@@ -240,9 +307,10 @@ function shell(state, act) {
           <input type="url" id="url" placeholder="https://competitor.com/pricing" required ${full ? "disabled" : ""} aria-label="Page address">
           <button class="btn" ${full ? "disabled" : ""}>+ Watch page</button></form>
         <p class="err" id="adderr" hidden></p>${full ? `<p class="hint">You've used all ${MAX} free pages. Remove one to add another.</p>` : ""}</div></div>
-      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan">See the offer →</a>${newsOn ? "" : `<button class="newslink" data-email>Get launch news by email</button>`}</div>
+      ${policySeen() ? "" : `<div class="pnote" role="status"><span><b>We updated our privacy policy</b> on 26 Dec. It now covers Page Watcher: the pages you add, the changes we find and your email settings.</span>
+        <span class="pact"><a href="https://serpsignal.fyi/privacy.html#changes" target="_blank" rel="noopener">Read what changed</a><button class="btn l" id="pok">Got it</button></span></div>`}
+      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan" data-offer>See the offer →</a>${newsOn ? "" : `<a class="newslink" href="#settings">Get launch news by email</a>`}</div>
       ${watches.length ? pageList(watches, live, state) : `<div class="card"><p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p></div>`}
-      ${chips()}
       ${new Set(recent.map((c) => c.watchId)).size > 1 ? `<div class="card feed recent"><h2>Recent changes on all pages</h2>${recent.map((c) => oneChange(c, { showPage: true })).join("")}</div>` : ""}`;
   }
 
@@ -255,7 +323,63 @@ function shell(state, act) {
     m.querySelector("[data-x]").focus();
     m.querySelector("[data-yes]").onclick = () => { close(); act.signOut(); };
   });
-  document.querySelectorAll("#emailset, [data-email]").forEach((b) => (b.onclick = () => emailModal(user, settings, act)));
+  document.querySelectorAll("[data-offer]").forEach((a) => (a.onclick = () => track("pw_see_offer")));
+  const pok = document.getElementById("pok");
+  if (pok) pok.onclick = async () => {
+    pok.disabled = true;
+    let ok = true;
+    try { if (act.ackPolicy) ok = await act.ackPolicy(POLICY_V); } catch { ok = false; }
+    if (ok) { try { localStorage.setItem("ssPolicySeen", String(POLICY_V)); } catch { /* fine */ } }
+    else toast("Couldn't save that. We'll ask again next time.");
+    act.rerender();
+  };
+  // ---- settings page ----
+  document.querySelectorAll("[data-theme-pick]").forEach((b) => (b.onclick = () => {
+    try { localStorage.setItem("ssTheme", b.dataset.themePick); } catch { /* fine */ }
+    applyTheme(b.dataset.themePick); act.rerender();
+  }));
+  const sa = document.getElementById("s-alerts"), sn = document.getElementById("s-news");
+  if (sa && sn) {
+    const save = async (el) => {
+      document.getElementById("s-warn").hidden = sa.checked;
+      sa.disabled = sn.disabled = true;
+      try {
+        await act.setEmail({ emailAlerts: sa.checked, marketingEmails: sn.checked });
+        track("pw_email_settings"); toast("Email settings saved");
+      } catch (x) {
+        console.error("Email settings save failed:", x);
+        el.checked = !el.checked; document.getElementById("s-warn").hidden = sa.checked;
+        toast("Couldn't save. Please try again.");
+      }
+      sa.disabled = sn.disabled = false;
+    };
+    sa.onchange = () => save(sa); sn.onchange = () => save(sn);
+  }
+  const sendWith = async (btn, errEl, doneEl, payload, onOk) => {
+    errEl.hidden = true; btn.disabled = true; const label = btn.textContent; btn.textContent = "Sending…";
+    try {
+      await act.sendFeedback(payload);
+      doneEl.hidden = false; btn.hidden = true; onOk();
+    } catch (x) { errEl.hidden = false; errEl.textContent = x.message || "Couldn't send. Please try again."; }
+    btn.disabled = false; btn.textContent = label;
+  };
+  document.querySelectorAll(".pick input").forEach((i) => (i.onchange = () => { draft.picks = [...document.querySelectorAll(".pick input:checked")].map((x) => x.value); draft.wDone = false; }));
+  const wo = document.getElementById("w-other"); if (wo) wo.oninput = () => { draft.other = wo.value; draft.wDone = false; };
+  const ft = document.getElementById("f-topic"); if (ft) ft.onchange = () => { draft.topic = ft.value; };
+  const fm = document.getElementById("f-msg"); if (fm) fm.oninput = () => { draft.msg = fm.value; draft.fDone = false; };
+  const ws = document.getElementById("w-send");
+  if (ws) ws.onclick = () => {
+    const picks = [...document.querySelectorAll(".pick input:checked")].map((i) => i.value);
+    const other = document.getElementById("w-other").value.trim();
+    if (!picks.length && !other) { const e = document.getElementById("w-err"); e.hidden = false; e.textContent = "Tick something or type an idea first."; return; }
+    sendWith(ws, document.getElementById("w-err"), document.getElementById("w-done"), { topic: "Tracking request", picks, message: other }, () => { track("pw_tracking_request"); Object.assign(draft, { picks: [], other: "", wDone: true }); document.getElementById("w-other").value = ""; document.querySelectorAll(".pick input").forEach((i) => (i.checked = false)); });
+  };
+  const fs = document.getElementById("f-send");
+  if (fs) fs.onclick = () => {
+    const msg = document.getElementById("f-msg").value.trim();
+    if (msg.length < 3) { const e = document.getElementById("f-err"); e.hidden = false; e.textContent = "Please write a message first."; return; }
+    sendWith(fs, document.getElementById("f-err"), document.getElementById("f-done"), { topic: document.getElementById("f-topic").value, message: msg }, () => { track("pw_feedback"); Object.assign(draft, { msg: "", topic: "Question", fDone: true }); document.getElementById("f-msg").value = ""; });
+  };
   document.querySelectorAll("[data-pf]").forEach((b) => (b.onclick = () => { state.pf = b.dataset.pf; act.rerender(); }));
   const add = document.getElementById("add");
   if (add) add.onsubmit = async (e) => {
@@ -284,7 +408,7 @@ function shell(state, act) {
   document.querySelectorAll("[data-open]").forEach((a) => (a.onclick = () => { track("pw_open_page"); openMenu = null; }));
   document.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
     openMenu = null;
-    if (confirm("Stop watching this page? It will be removed from your list.")) act.remove(b.dataset.del);
+    if (confirm("Stop watching this page? It will be removed from your list.")) { act.remove(b.dataset.del); track("pw_remove_page"); }
     else act.rerender();
   }));
   const fp = document.getElementById("f-page");
@@ -308,7 +432,7 @@ if (new URLSearchParams(location.search).has("demo")) {
       { watchId: "1", url: "https://competitor.com/pricing", field: "ctas", old: "Start trial · Contact sales", new: "Start free · Contact sales · Book a demo", detectedAt: now - 26 * H },
     ],
   };
-  const act = { signOut() {}, add() {}, remove() {}, setEmail(v) { Object.assign(state.settings, v); act.rerender(); }, checkNow() {}, rerender: () => shell(state, act) };
+  const act = { signOut() {}, add() {}, remove() {}, setEmail(v) { Object.assign(state.settings, v); return Promise.resolve(); }, sendFeedback() { return new Promise((r) => setTimeout(r, 400)); }, checkNow() {}, rerender: () => shell(state, act) };
   window.addEventListener("hashchange", act.rerender);
   window.addEventListener("pw-rerender", act.rerender);
   act.rerender();
@@ -337,7 +461,34 @@ async function start() {
     const token = await auth.currentUser.getIdToken();
     await fetch(CHECK_NOW_URL, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ watchId }) });
   };
+  // Feature counts for the admin dashboard, same records as the extension (app "watcher").
+  // Never which pages someone watches.
+  const today = () => new Date().toISOString().slice(0, 10);
+  const userBase = () => {
+    const u = auth.currentUser, k = "ssWatcherFirst_" + u.uid, data = { apps: { watcher: true }, lastSeen: F.serverTimestamp(), version: "web" };
+    let first = false;
+    try { first = !localStorage.getItem(k); } catch { /* fine */ }
+    if (first) data.firstSeen = F.serverTimestamp();
+    return F.setDoc(F.doc(db, "users", u.uid), data, { merge: true }).then(() => { try { localStorage.setItem(k, "1"); } catch { /* fine */ } });
+  };
+  const hit = async (name) => {
+    const u = auth.currentUser;
+    if (!u || !/^[a-z_]{2,30}$/.test(name)) return;
+    const d = today();
+    await F.setDoc(F.doc(db, "usage", `${u.uid}_${d}_watcher`), { uid: u.uid, app: "watcher", date: d, counts: { [name]: F.increment(1) }, updated: F.serverTimestamp() }, { merge: true });
+  };
+  const sendFeedback = async (payload) => {
+    const token = await auth.currentUser.getIdToken();
+    const r = await fetch(FEEDBACK_URL, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    if (!r.ok) { let m = "Couldn't send. Please email support@serpsignal.fyi."; try { m = (await r.json()).error || m; } catch { /* fine */ } throw new Error(m); }
+  };
   const act = {
+    sendFeedback,
+    ackPolicy: async (v) => {
+      const u = auth.currentUser;
+      await F.setDoc(F.doc(db, "users", u.uid), { policyV: v, email: u.email, apps: { watcher: true }, lastSeen: F.serverTimestamp() }, { merge: true });
+      return true;
+    },
     signOut: () => A.signOut(auth),
     add: async (url) => {
       const ref = await F.addDoc(F.collection(db, "pw_watches"), { uid: auth.currentUser.uid, url, label: "", active: true, createdAt: F.serverTimestamp() });
@@ -358,11 +509,14 @@ async function start() {
   act.rerender = render;
   window.addEventListener("hashchange", render);
   window.addEventListener("pw-rerender", render);
-  setInterval(() => { if (auth.currentUser && !document.querySelector("input:focus, select:focus")) render(); }, 60000);
+  setInterval(() => { if (auth.currentUser && !document.querySelector("input:focus, select:focus, textarea:focus") && location.hash !== "#settings") render(); }, 60000);
 
   A.onAuthStateChanged(auth, async (user) => {
     unsub.forEach((u) => u()); unsub = [];
-    if (!user) return signInScreen(signIn);
+    if (!user) { usageHit = () => {}; return signInScreen(signIn); }
+    usageHit = (n) => { hit(n).catch(() => {}); };
+    userBase().catch(() => {});
+    usageHit("app_open");
     $app.className = "out";
     $app.innerHTML = `<p class="loading">Loading your pages…</p>`;
     const uref = F.doc(db, "pw_users", user.uid);
