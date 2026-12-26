@@ -54,7 +54,12 @@ nav a.on { background: var(--violet-tint); color: var(--violet); }
 nav .ic { width: 16px; text-align: center; }
 nav .c { margin-left: auto; font-size: 12px; background: var(--rule); color: var(--ink); border-radius: 99px; padding: 0 7px; }
 .sbot { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-.sbot .tog { padding: 4px 10px 14px; font-size: 14px; border-bottom: 1px solid var(--rule); margin: 0 -2px 2px; }
+.srow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-align: left; }
+.srow:hover { background: var(--bg); color: var(--ink); }
+.srow .ic { width: 16px; text-align: center; }
+.srow .st { margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; background: var(--rule); color: var(--muted); }
+.srow .st.on { background: var(--green-tint); color: var(--green); }
+.sbot > .srow { border-bottom: 1px solid var(--rule); border-radius: 10px 10px 0 0; padding-bottom: 12px; margin-bottom: 2px; }
 .me { font-size: 12px; color: var(--muted); padding: 4px 0 0; display: flex; flex-direction: column; gap: 4px; word-break: break-all; }
 .me .em { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .out-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 10px; background: #f1f0f3; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
@@ -223,4 +228,33 @@ dl.snapshot dd { margin: 0; word-break: break-word; }
   .pfilter { display: flex; flex-wrap: nowrap; overflow-x: auto; }
   .pfilter button { white-space: nowrap; padding: 6px 10px; font-size: 13px; }
   .me .em { display: none; }
+}
+
+/* email settings */
+.newslink { background: none; border: 0; padding: 0; margin-left: 14px; font: inherit; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; }
+.newslink:hover { color: var(--violet); }
+.mbox { max-width: 440px; }
+.opts { border: 1px solid var(--rule); border-radius: 12px; margin: 4px 0 12px; }
+.opt { display: flex; align-items: center; gap: 16px; padding: 14px 16px; cursor: pointer; }
+.opt + .warn + .opt, .opt + .opt { border-top: 1px solid var(--rule); }
+.otext { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.otext b { font-size: 15px; }
+.otext span { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.opt input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.opt .sw { width: 38px; height: 22px; border-radius: 99px; background: #d9d6de; position: relative; transition: background .15s; flex: none; }
+.opt .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s; }
+.opt input:checked + .sw { background: var(--violet); }
+.opt input:checked + .sw::after { left: 19px; }
+.opt input:focus-visible + .sw { outline: 2px solid var(--violet); outline-offset: 2px; }
+.mbox p.warn { margin: 0 16px 12px; padding: 8px 10px; background: #fff4e5; color: #8a4b00; border-radius: 8px; font-size: 13px; }
+.mbox p.fine { font-size: 12px; margin: 0 0 16px; }
+.mbox p.fine a { color: var(--muted); }
+.mbox .err { margin: -8px 0 12px; }
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 60; box-shadow: 0 8px 24px rgba(23,21,31,.25); transition: opacity .4s; }
+.toast.go { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .opt .sw, .opt .sw::after, .toast { transition: none; } }
+@media (max-width: 760px) {
+  .sbot > .srow { border: 0; padding: 6px 8px; margin: 0; width: auto; white-space: nowrap; font-size: 13px; }
+  .sbot > .srow .ic { display: none; }
+  .newslink { display: block; margin: 6px 0 0; }
 }

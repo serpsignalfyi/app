@@ -1,6 +1,6 @@
 // SerpSignal Page Watcher - the app people use.
 // Sign in with Google, add up to 5 competitor pages, see what changed.
-import { changeHtml } from "./changes.js?v=7";
+import { changeHtml } from "./changes.js?v=8";
 const MAX = 5;
 const CHECK_NOW_URL = "https://api.serpsignal.fyi/check-now";
 const FRESH_MS = 10 * 60 * 1000;      // a just-added or just-requested page shows "checking…" for up to 10 minutes
@@ -141,12 +141,63 @@ function pageList(watches, live, state) {
     ${quiet.length && pf !== "changed" ? `<p class="hint quietnote">Pages with no changes yet stay compact. We'll show the change here and email you when one does change.</p>` : ""}`;
 }
 
+function openModal(html, onReady) {
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mt">${html}</div>`;
+  const prev = document.activeElement;
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const close = () => { m.remove(); document.removeEventListener("keydown", onKey); if (prev && prev.focus) prev.focus(); };
+  m.onclick = (e) => { if (e.target === m) close(); };
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(m);
+  m.querySelectorAll("[data-x]").forEach((b) => (b.onclick = close));
+  onReady(m, close);
+}
+function toast(text) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.setAttribute("role", "status"); t.textContent = text;
+  document.body.appendChild(t);
+  setTimeout(() => t.classList.add("go"), 2200);
+  setTimeout(() => t.remove(), 2700);
+}
+function emailModal(user, settings, act) {
+  const sw = (id, on, title, desc) => `<label class="opt"><span class="otext"><b>${title}</b><span>${desc}</span></span>
+    <input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="sw"></span></label>`;
+  openModal(`<h3 id="mt">Email settings</h3>
+    <p>Emails go to <b>${esc(user.email)}</b>.</p>
+    <div class="opts">
+      ${sw("o-alerts", settings.emailAlerts !== false, "Change alerts", "One email a day, only on days a page you watch changed.")}
+      <p class="warn" id="o-warn" hidden>You won't hear when a competitor changes a page. You can still see changes here in the app.</p>
+      ${sw("o-news", settings.marketingEmails === true, "Product news & offers", "New features and offers. About once a month at most.")}
+    </div>
+    <p class="fine">You can change these any time here. <a href="https://serpsignal.fyi/privacy.html" target="_blank" rel="noopener">Privacy</a></p>
+    <p class="err" id="o-err" hidden></p>
+    <div class="mact"><button class="btn l" data-x>Cancel</button><button class="btn" id="o-save">Save</button></div>`, (m, close) => {
+    const a = m.querySelector("#o-alerts"), n = m.querySelector("#o-news"), warn = m.querySelector("#o-warn");
+    const sync = () => (warn.hidden = a.checked);
+    a.onchange = sync; sync(); a.focus();
+    m.querySelector("#o-save").onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true; b.textContent = "Saving…";
+      try {
+        await act.setEmail({ emailAlerts: a.checked, marketingEmails: n.checked });
+        track("pw_email_settings", { alerts: a.checked, news: n.checked });
+        close(); toast("Email settings saved");
+      } catch (x) {
+        const er = m.querySelector("#o-err"); er.hidden = false; er.textContent = "Couldn't save. Please try again.";
+        b.disabled = false; b.textContent = "Save";
+      }
+    };
+  });
+}
+
 function shell(state, act) {
   const { user, watches, changes, settings } = state;
   const view = { plan: "plan", changes: "changes" }[location.hash.replace(/^#\/?/, "")] || "pages";
   const onPlan = view === "plan";
   const full = watches.length >= MAX;
   const alertsOn = settings.emailAlerts !== false;
+  const newsOn = settings.marketingEmails === true;
   const ids = new Set(watches.map((w) => w.id));
   const live = changes.filter((c) => ids.has(c.watchId));
   const nav = (v, href, icon, label, count) => `<a href="${href}" class="${view === v ? "on" : ""}"><span class="ic">${icon}</span>${label}${count != null ? `<span class="c">${count}</span>` : ""}</a>`;
@@ -155,7 +206,7 @@ function shell(state, act) {
     <a class="logo" href="#"><img src="${LOGO}" alt="" width="28" height="28">SerpSignal <span class="tag">beta</span></a>
     <nav>${nav("pages", "#", "◎", "My pages", watches.length)}${nav("changes", "#changes", "↺", "Changes", live.length)}</nav>
     <div class="sbot">
-      <label class="tog" title="One email a day, only on days with changes"><input type="checkbox" id="alerts" ${alertsOn ? "checked" : ""}><span class="sw"></span>Email alerts</label>
+      <button class="srow" id="emailset"><span class="ic">✉</span>Email settings<span class="st ${alertsOn ? "on" : ""}">${alertsOn ? "On" : "Off"}</span></button>
       <nav>${nav("plan", "#plan", "★", "Plan & pricing")}</nav>
       <div class="me"><span class="em" title="${esc(user.email)}">${esc(user.email)}</span><button class="out-row" id="signout"><span class="ic">↪</span>Sign out</button></div>
     </div></aside>`;
@@ -189,7 +240,7 @@ function shell(state, act) {
           <input type="url" id="url" placeholder="https://competitor.com/pricing" required ${full ? "disabled" : ""} aria-label="Page address">
           <button class="btn" ${full ? "disabled" : ""}>+ Watch page</button></form>
         <p class="err" id="adderr" hidden></p>${full ? `<p class="hint">You've used all ${MAX} free pages. Remove one to add another.</p>` : ""}</div></div>
-      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan">See the offer →</a></div>
+      <div class="offer">Founding offer: Pro for <b>$9/mo</b>, locked for life. First 50 only. <a href="#plan">See the offer →</a>${newsOn ? "" : `<button class="newslink" data-email>Get launch news by email</button>`}</div>
       ${watches.length ? pageList(watches, live, state) : `<div class="card"><p class="empty">No pages yet. Paste a competitor's pricing or homepage above to start.</p></div>`}
       ${chips()}
       ${new Set(recent.map((c) => c.watchId)).size > 1 ? `<div class="card feed recent"><h2>Recent changes on all pages</h2>${recent.map((c) => oneChange(c, { showPage: true })).join("")}</div>` : ""}`;
@@ -199,19 +250,12 @@ function shell(state, act) {
   $app.innerHTML = `<div class="wrap">${side}<main>${body}<footer class="foot"><a href="https://serpsignal.fyi/privacy.html">Privacy</a> · <a href="https://serpsignal.fyi/terms.html">Terms</a> · <a href="mailto:hello@serpsignal.fyi">Contact</a></footer></main></div>`;
 
   // ---- wiring ----
-  document.getElementById("signout").onclick = () => {
-    const m = document.createElement("div");
-    m.className = "modal";
-    m.innerHTML = `<div class="mbox" role="dialog" aria-modal="true" aria-labelledby="mt"><h3 id="mt">Sign out?</h3><p>You'll stop seeing your pages here until you sign in again. We'll keep checking them and emailing you.</p>
-      <div class="mact"><button class="btn l" data-x>Cancel</button><button class="btn" data-yes>Sign out</button></div></div>`;
-    const close = () => m.remove();
-    m.onclick = (e) => { if (e.target === m) close(); };
-    m.querySelector("[data-x]").onclick = close;
-    m.querySelector("[data-yes]").onclick = () => { close(); act.signOut(); };
-    document.addEventListener("keydown", function esc(e) { if (e.key === "Escape") { close(); document.removeEventListener("keydown", esc); } });
-    document.body.appendChild(m);
+  document.getElementById("signout").onclick = () => openModal(`<h3 id="mt">Sign out?</h3><p>You'll stop seeing your pages here until you sign in again. We'll keep checking them and emailing you.</p>
+      <div class="mact"><button class="btn l" data-x>Cancel</button><button class="btn" data-yes>Sign out</button></div>`, (m, close) => {
     m.querySelector("[data-x]").focus();
-  };
+    m.querySelector("[data-yes]").onclick = () => { close(); act.signOut(); };
+  });
+  document.querySelectorAll("#emailset, [data-email]").forEach((b) => (b.onclick = () => emailModal(user, settings, act)));
   document.querySelectorAll("[data-pf]").forEach((b) => (b.onclick = () => { state.pf = b.dataset.pf; act.rerender(); }));
   const add = document.getElementById("add");
   if (add) add.onsubmit = async (e) => {
@@ -245,8 +289,6 @@ function shell(state, act) {
   }));
   const fp = document.getElementById("f-page");
   if (fp) fp.onchange = () => { state.filter = fp.value; act.rerender(); };
-  const al = document.getElementById("alerts");
-  if (al) al.onchange = (e) => act.setAlerts(e.target.checked);
 }
 document.addEventListener("click", () => { if (openMenu) { openMenu = null; window.dispatchEvent(new Event("pw-rerender")); } });
 
@@ -266,7 +308,7 @@ if (new URLSearchParams(location.search).has("demo")) {
       { watchId: "1", url: "https://competitor.com/pricing", field: "ctas", old: "Start trial · Contact sales", new: "Start free · Contact sales · Book a demo", detectedAt: now - 26 * H },
     ],
   };
-  const act = { signOut() {}, add() {}, remove() {}, setAlerts() {}, checkNow() {}, rerender: () => shell(state, act) };
+  const act = { signOut() {}, add() {}, remove() {}, setEmail(v) { Object.assign(state.settings, v); act.rerender(); }, checkNow() {}, rerender: () => shell(state, act) };
   window.addEventListener("hashchange", act.rerender);
   window.addEventListener("pw-rerender", act.rerender);
   act.rerender();
@@ -303,7 +345,12 @@ async function start() {
     },
     checkNow,
     remove: (id) => F.deleteDoc(F.doc(db, "pw_watches", id)),
-    setAlerts: (on) => F.setDoc(F.doc(db, "pw_users", auth.currentUser.uid), { email: auth.currentUser.email, emailAlerts: on, createdAt: state.settings.createdAt || F.serverTimestamp() }),
+    setEmail: ({ emailAlerts, marketingEmails }) => {
+      const doc = { email: auth.currentUser.email, emailAlerts, marketingEmails, createdAt: state.settings.createdAt || F.serverTimestamp() };
+      if (marketingEmails !== (state.settings.marketingEmails === true)) doc.marketingAt = F.serverTimestamp();
+      else if (state.settings.marketingAt) doc.marketingAt = state.settings.marketingAt;
+      return F.setDoc(F.doc(db, "pw_users", auth.currentUser.uid), doc);
+    },
     rerender: () => { if (auth.currentUser) shell({ user: auth.currentUser, ...state, filter: state.filter }, { ...act }); },
   };
   // keep the filter choice on the shared state object
